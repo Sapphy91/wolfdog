@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>狼狗杀游戏助手</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Arial', sans-serif; background: #2c3e50; color: white; }
+        .container { max-width: 800px; margin: 0 auto; padding: 20px; }
+        .header { text-align: center; margin-bottom: 20px; }
+        .room-id { background: #34495e; padding: 10px; border-radius: 5px; margin: 10px 0; }
+        .players-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 20px 0; }
+        .player-card { background: #3498db; padding: 15px; border-radius: 10px; text-align: center; position: relative; }
+        .player-card.dead { background: #7f8c8d; opacity: 0.7; }
+        .player-card.challenger { background: #e74c3c; }
+        .player-card.opponent { background: #f39c12; }
+        .avatar { width: 50px; height: 50px; border-radius: 50%; background: #ecf0f1; margin: 0 auto 10px; }
+        .controls { display: flex; justify-content: space-around; margin: 20px 0; }
+        button { padding: 10px 20px; background: #2ecc71; border: none; border-radius: 5px; color: white; font-weight: bold; cursor: pointer; }
+        button:disabled { background: #95a5a6; }
+        .role-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; justify-content: center; align-items: center; z-index: 1000; }
+        .role-card { background: white; color: #2c3e50; padding: 30px; border-radius: 15px; text-align: center; max-width: 400px; }
+        .role-image { width: 200px; height: 300px; background: #bdc3c7; margin: 0 auto 20px; border-radius: 10px; }
+        .log { background: #1a252f; padding: 10px; border-radius: 5px; height: 200px; overflow-y: auto; margin-top: 20px; }
+        .faction-badge { position: absolute; top: 5px; right: 5px; width: 20px; height: 20px; border-radius: 50%; }
+        .wolf { background: #c0392b; }
+        .dog { background: #2980b9; }
+        .neutral { background: #f1c40f; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🐺 狼狗杀游戏助手 🐕</h1>
+            <div class="room-id">房间号: <span id="roomCode">加载中...</span></div>
+            <div>房主: <span id="hostName">你</span></div>
+        </div>
+
+        <div class="controls">
+            <button onclick="startGame()" id="startBtn">开始游戏</button>
+            <button onclick="newRound()" id="roundBtn" disabled>新一轮</button>
+            <button onclick="showAllRoles()" id="showBtn">查看所有角色</button>
+            <button onclick="resetGame()">重新开始</button>
+        </div>
+
+        <h3>玩家列表 (点击操作)</h3>
+        <div class="players-grid" id="playersGrid">
+            <!-- 玩家卡片动态生成 -->
+        </div>
+
+        <h3>游戏状态</h3>
+        <div class="log" id="gameLog">
+            <div>等待游戏开始...</div>
+        </div>
+    </div>
+
+    <!-- 角色卡片模态框 -->
+    <div class="role-modal" id="roleModal" style="display: none;">
+        <div class="role-card">
+            <div class="role-image" id="roleImg"></div>
+            <h2 id="roleName">角色名称</h2>
+            <p id="roleFaction">阵营：</p>
+            <p id="roleSkill">技能：</p>
+            <button onclick="closeRoleModal()" style="margin-top: 20px;">开始游戏</button>
+        </div>
+    </div>
+
+    <script>
+        // 游戏数据
+        const gameData = {
+            roomId: 'WOLFDOG' + Math.floor(Math.random() * 1000),
+            players: [],
+            roles: [
+                { name: '大哥', faction: 'wolf', skill: '猜码胜利时败者喝一杯', image: 'wolf1' },
+                { name: '掠夺者', faction: 'wolf', skill: '第一次胜利后继续猜码', image: 'wolf2' },
+                { name: '龟男', faction: 'dog', skill: '失败时给对手免死机会', image: 'dog1' },
+                { name: '护士', faction: 'dog', skill: '复活一名玩家', image: 'dog2' },
+                { name: '呆呆鸟', faction: 'neutral', skill: '第一个被淘汰直接获胜', image: 'neutral1' },
+                { name: '小丑', faction: 'neutral', skill: '首次猜码胜负反转', image: 'neutral2' }
+            ],
+            challenger: null,
+            opponent: null,
+            gameStarted: false
+        };
+
+        // 初始化玩家（模拟数据）
+        function initPlayers() {
+            const names = ['张三', '李四', '王五', '赵六', '钱七', '孙八'];
+            gameData.players = names.map((name, index) => ({
+                id: index,
+                name: name,
+                role: null,
+                faction: null,
+                status: 'alive',
+                isHost: index === 0
+            }));
+            renderPlayers();
+        }
+
+        // 渲染玩家列表
+        function renderPlayers() {
+            const grid = document.getElementById('playersGrid');
+            grid.innerHTML = '';
+            
+            gameData.players.forEach(player => {
+                const card = document.createElement('div');
+                card.className = `player-card ${player.status === 'dead' ? 'dead' : ''} 
+                                ${player.id === gameData.challenger ? 'challenger' : ''}
+                                ${player.id === gameData.opponent ? 'opponent' : ''}`;
+                
+                card.innerHTML = `
+                    <div class="avatar"></div>
+                    <div>${player.name} ${player.isHost ? '👑' : ''}</div>
+                    ${player.faction ? `<div class="faction-badge ${player.faction}"></div>` : ''}
+                    ${player.role ? `<div style="font-size:12px;">${player.role}</div>` : ''}
+                    <div style="font-size:11px;margin-top:5px;">${player.status === 'dead' ? '❌淘汰' : '✅存活'}</div>
+                `;
+                
+                // 点击事件
+                card.onclick = () => handlePlayerClick(player.id);
+                grid.appendChild(card);
+            });
+        }
+
+        // 开始游戏
+        function startGame() {
+            // 随机分配角色
+            const shuffledRoles = [...gameData.roles].sort(() => Math.random() - 0.5);
+            gameData.players.forEach((player, index) => {
+                if (index < shuffledRoles.length) {
+                    player.role = shuffledRoles[index].name;
+                    player.faction = shuffledRoles[index].faction;
+                }
+            });
+            
+            // 设置第一个玩家为擂主
+            gameData.challenger = 0;
+            gameData.gameStarted = true;
+            
+            // 显示房主自己的角色
+            showRoleModal(gameData.players[0]);
+            
+            // 更新界面
+            renderPlayers();
+            logMessage('游戏开始！角色已分配。');
+            
+            // 启用按钮
+            document.getElementById('roundBtn').disabled = false;
+            document.getElementById('startBtn').disabled = true;
+        }
+
+        // 显示角色卡片
+        function showRoleModal(player) {
+            const role = gameData.roles.find(r => r.name === player.role);
+            if (!role) return;
+            
+            document.getElementById('roleName').textContent = role.name;
+            document.getElementById('roleFaction').textContent = `阵营：${role.faction === 'wolf' ? '狼派' : role.faction === 'dog' ? '狗派' : '中立'}`;
+            document.getElementById('roleSkill').textContent = `技能：${role.skill}`;
+            document.getElementById('roleImg').style.background = role.faction === 'wolf' ? '#c0392b' : role.faction === 'dog' ? '#2980b9' : '#f1c40f';
+            
+            document.getElementById('roleModal').style.display = 'flex';
+        }
+
+        // 玩家点击处理
+        function handlePlayerClick(playerId) {
+            if (!gameData.gameStarted) return;
+            
+            const player = gameData.players.find(p => p.id === playerId);
+            if (!player || player.status === 'dead') return;
+            
+            if (gameData.challenger === null) {
+                // 设置擂主
+                gameData.challenger = playerId;
+                logMessage(`${player.name} 成为擂主`);
+            } else if (gameData.opponent === null && playerId !== gameData.challenger) {
+                // 设置对手
+                gameData.opponent = playerId;
+                logMessage(`${gameData.players.find(p => p.id === gameData.challenger).name} VS ${player.name}`);
+            } else if (playerId === gameData.challenger || playerId === gameData.opponent) {
+                // 点击擂主或对手，模拟猜码结果
+                simulateDuel();
+            }
+            
+            renderPlayers();
+        }
+
+        // 模拟猜码对决
+        function simulateDuel() {
+            if (gameData.challenger === null || gameData.opponent === null) return;
+            
+            const challenger = gameData.players.find(p => p.id === gameData.challenger);
+            const opponent = gameData.players.find(p => p.id === gameData.opponent);
+            
+            // 随机决定胜负
+            const challengerWins = Math.random() > 0.5;
+            const loser = challengerWins ? opponent : challenger;
+            
+            // 淘汰败者
+            loser.status = 'dead';
+            
+            logMessage(`${challengerWins ? challenger.name : opponent.name} 猜码胜利！${loser.name} 被淘汰`);
+            
+            // 更新擂主（胜者继续）
+            if (challengerWins) {
+                gameData.opponent = null; // 重置对手
+            } else {
+                gameData.challenger = gameData.opponent;
+                gameData.opponent = null;
+            }
+            
+            // 检查游戏结束
+            checkGameEnd();
+            renderPlayers();
+        }
+
+        // 检查游戏是否结束
+        function checkGameEnd() {
+            const alivePlayers = gameData.players.filter(p => p.status === 'alive');
+            const factions = [...new Set(alivePlayers.map(p => p.faction))];
+            
+            if (factions.length === 1 && factions[0]) {
+                const factionNames = { wolf: '狼派', dog: '狗派', neutral: '中立' };
+                logMessage(`🎉 游戏结束！${factionNames[factions[0]]} 获胜！`);
+                document.getElementById('roundBtn').disabled = true;
+            }
+        }
+
+        // 新一轮
+        function newRound() {
+            if (gameData.challenger === null) {
+                // 从存活玩家中随机选择擂主
+                const alivePlayers = gameData.players.filter(p => p.status === 'alive');
+                if (alivePlayers.length > 0) {
+                    gameData.challenger = alivePlayers[Math.floor(Math.random() * alivePlayers.length)].id;
+                    logMessage(`新一轮开始！${gameData.players.find(p => p.id === gameData.challenger).name} 成为擂主`);
+                }
+            }
+            renderPlayers();
+        }
+
+        // 显示所有角色（房主功能）
+        function showAllRoles() {
+            let message = '当前分配情况：\n';
+            gameData.players.forEach(p => {
+                if (p.role) {
+                    message += `${p.name}: ${p.role} (${p.faction === 'wolf' ? '狼' : p.faction === 'dog' ? '狗' : '中'})\n`;
+                }
+            });
+            alert(message);
+        }
+
+        // 重置游戏
+        function resetGame() {
+            if (confirm('确定要重新开始游戏吗？')) {
+                gameData.players.forEach(p => {
+                    p.role = null;
+                    p.faction = null;
+                    p.status = 'alive';
+                });
+                gameData.challenger = null;
+                gameData.opponent = null;
+                gameData.gameStarted = false;
+                
+                renderPlayers();
+                logMessage('游戏已重置，等待开始...');
+                
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('roundBtn').disabled = true;
+            }
+        }
+
+        // 关闭角色卡片
+        function closeRoleModal() {
+            document.getElementById('roleModal').style.display = 'none';
+        }
+
+        // 日志记录
+        function logMessage(message) {
+            const logDiv = document.getElementById('gameLog');
+            const entry = document.createElement('div');
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            logDiv.appendChild(entry);
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        // 页面加载
+        window.onload = function() {
+            document.getElementById('roomCode').textContent = gameData.roomId;
+            initPlayers();
+            logMessage('房间已创建！点击"开始游戏"分配角色。');
+        };
+
+        // 分享功能
+        function shareRoom() {
+            const url = window.location.href;
+            if (navigator.share) {
+                navigator.share({
+                    title: '狼狗杀游戏房间',
+                    text: '快来加入我的狼狗杀游戏！',
+                    url: url
+                });
+            } else {
+                prompt('复制链接分享给朋友：', url);
+            }
+        }
+    </script>
+</body>
+</html>
